@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>清華大學台灣南島語課程語料庫</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+      /* background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); */
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+      overflow: hidden;
+    }
+
+    .search-section {
+      padding: 30px;
+      background: #f8f9fa;
+      border-bottom: 1px solid #e0e0e0;
+    }
+
+    .search-controls {
+      display: flex;
+      gap: 15px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .field-select {
+      padding: 12px 20px;
+      border: 2px solid #667eea;
+      border-radius: 8px;
+      font-size: 16px;
+      background: white;
+      cursor: pointer;
+      min-width: 150px;
+    }
+
+    .search-input {
+      flex: 1;
+      min-width: 200px;
+      padding: 12px 20px;
+      border: 2px solid #667eea;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+
+    .search-button {
+      padding: 12px 30px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .search-button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+    }
+
+    .search-button:active {
+      transform: translateY(0);
+    }
+
+    .status {
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+
+    .status.loading {
+      background: #fff3cd;
+      color: #856404;
+      border: 1px solid #ffc107;
+    }
+
+    .status.error {
+      background: #f8d7da;
+      color: #721c24;
+      border: 1px solid #f5c6cb;
+    }
+
+    .status.success {
+      background: #d4edda;
+      color: #155724;
+      border: 1px solid #c3e6cb;
+    }
+
+    .results-section {
+      padding: 30px;
+    }
+
+    .results-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    .results-count {
+      font-size: 18px;
+      color: #666;
+      font-weight: 500;
+    }
+
+    .results-list {
+      display: grid;
+      gap: 30px;
+    }
+
+    .language-section {
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .language-header {
+      background: #f8f9fa;
+      padding: 15px 20px;
+      border-bottom: 2px solid #667eea;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .language-header h3 {
+      font-size: 1.3em;
+      color: #667eea;
+      margin: 0;
+    }
+
+    .language-count {
+      font-size: 14px;
+      color: #666;
+      font-weight: 500;
+    }
+
+    .language-results {
+      padding: 15px;
+      display: grid;
+      gap: 15px;
+    }
+
+    .result-item {
+      background: #f8f9fa;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      padding: 20px;
+      transition: all 0.3s;
+    }
+
+    .result-item:hover {
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+      transform: translateY(-2px);
+    }
+
+    .result-row {
+      margin-bottom: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      font-size: 20px;
+    }
+
+    .result-row:last-child {
+      margin-bottom: 0;
+    }
+
+    .result-label {
+      font-weight: bold;
+      color: #667eea;
+    }
+
+    .result-value {
+      color: #333;
+    }
+
+    .highlight {
+      background: #fff3cd;
+      border-radius: 3px;
+      font-weight: 500;
+    }
+
+    .vocab-link {
+      color: #667eea;
+      text-decoration: none;
+      font-weight: 500;
+      border-bottom: 1px solid #667eea;
+      transition: all 0.2s;
+      cursor: pointer;
+    }
+
+    .vocab-link:hover {
+      color: #764ba2;
+      border-bottom-color: #764ba2;
+      background: #f0f4ff;
+      padding: 2px 4px;
+      border-radius: 3px;
+    }
+
+    .play-button {
+      margin-left: 15px;
+      padding: 6px 12px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .play-button:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 8px rgba(102, 126, 234, 0.3);
+    }
+
+    .play-button.playing {
+      background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+    }
+
+    .result-value {
+      color: #333;
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 0px;
+      /* overflow: hidden; */
+    }
+
+    .language-with-play {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      /* overflow: hidden; */
+    }
+
+    .language-with-play > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .play-buttons-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-left: 10px;
+    }
+
+    .audio-label {
+      font-size: 12px;
+      color: #999;
+      font-weight: normal;
+    }
+
+    .no-results {
+      text-align: center;
+      padding: 60px 20px;
+      color: #999;
+      font-size: 18px;
+    }
+
+    .no-results-icon {
+      font-size: 48px;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
+
