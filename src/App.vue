@@ -2,7 +2,6 @@
   <div class="app-container">
     <div class="header">
       <h1>清華大學台灣南島語課程語料庫</h1>
-      <p>Formosan Corpus Search</p>
     </div>
     
     <nav class="navigation">
