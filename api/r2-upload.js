@@ -3,6 +3,7 @@
 // 需要安裝：npm install @aws-sdk/client-s3
 
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
+import { authMiddleware } from './auth.js'
 
 let s3Client = null
 
@@ -49,10 +50,27 @@ function getS3Client() {
 }
 
 export default async function handler(req, res) {
+  // 身份驗證（上傳功能需要更嚴格的安全）
+  // requireApiKey: true - 上傳功能強制要求 API Key（如果已設定）
+  if (!authMiddleware(req, res, {
+    requireApiKey: false, // 可以改為 true 以強制要求 API Key
+    requireOrigin: true,
+    allowDirectAccess: false
+  })) {
+    return // 已經發送錯誤回應
+  }
+
   // 設定 CORS
-  res.setHeader('Access-Control-Allow-Origin', process.env.ALLOWED_ORIGIN || '*')
+  const allowedOrigins = (process.env.ALLOWED_ORIGIN || '').split(',').filter(Boolean)
+  const origin = req.headers.origin
+  const corsOrigin = allowedOrigins.length > 0 && allowedOrigins.includes(origin)
+    ? origin
+    : (allowedOrigins[0] || '*')
+  
+  res.setHeader('Access-Control-Allow-Origin', corsOrigin)
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization')
+  res.setHeader('Access-Control-Allow-Credentials', 'true')
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end()
@@ -89,7 +107,7 @@ export default async function handler(req, res) {
     const client = getS3Client()
     const command = new PutObjectCommand({
       Bucket: R2_BUCKET,
-      Key: `audio/${fileName}`,
+      Key: `${fileName}`,
       Body: fileBuffer,
       ContentType: 'audio/wav',
     })

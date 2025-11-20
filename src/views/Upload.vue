@@ -5,7 +5,7 @@
       
       <!-- 測試區域 -->
       <div class="test-section">
-        <h3>🧪 測試功能</h3>
+        <h3> 測試功能</h3>
         <div class="test-cards">
           <!-- 測試：單獨上傳 Excel -->
           <div class="test-card">
@@ -372,11 +372,18 @@ export default {
       
       // 通過後端 API 上傳
       const apiBaseUrl = getApiBaseUrl()
+      // 獲取 API headers（包含可選的 API Key）
+      const apiKey = import.meta.env.VITE_API_KEY
+      const headers = {
+        'Content-Type': 'application/json'
+      }
+      if (apiKey) {
+        headers['X-API-Key'] = apiKey
+      }
+      
       const response = await fetch(`${apiBaseUrl}/api/sheets`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
+        headers: headers,
         body: JSON.stringify({
           sheetName: sheetName,
           values: values
@@ -415,11 +422,18 @@ export default {
         
         // 通過後端 API 上傳
         const apiBaseUrl = getApiBaseUrl()
+        // 獲取 API headers（包含可選的 API Key）
+        const apiKey = import.meta.env.VITE_API_KEY
+        const headers = {
+          'Content-Type': 'application/json'
+        }
+        if (apiKey) {
+          headers['X-API-Key'] = apiKey
+        }
+        
         const response = await fetch(`${apiBaseUrl}/api/r2-upload`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: headers,
           body: JSON.stringify({
             fileName: fileName,
             fileContent: base64

@@ -115,11 +115,31 @@ function getApiBaseUrl() {
   return ''
 }
 
+// 獲取 API 請求的 headers（包含可選的 API Key）
+function getApiHeaders(additionalHeaders = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...additionalHeaders
+  }
+  
+  // 如果設定了 VITE_API_KEY，自動添加到 header
+  const apiKey = import.meta.env.VITE_API_KEY
+  if (apiKey) {
+    headers['X-API-Key'] = apiKey
+    // 或者使用 Authorization header（二選一）
+    // headers['Authorization'] = `Bearer ${apiKey}`
+  }
+  
+  return headers
+}
+
 // 獲取 Google Sheets 的所有 sheet 資訊（通過後端 API）
 async function getSheetsInfo() {
   try {
     const apiBaseUrl = getApiBaseUrl()
-    const response = await fetch(`${apiBaseUrl}/api/sheets`)
+    const response = await fetch(`${apiBaseUrl}/api/sheets`, {
+      headers: getApiHeaders()
+    })
     
     // 檢查 Content-Type 是否是 JSON
     const contentType = response.headers.get('content-type')
@@ -154,9 +174,7 @@ async function loadSheetCSV(sheetId, language) {
     const apiBaseUrl = getApiBaseUrl()
     const response = await fetch(`${apiBaseUrl}/api/sheets`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
+      headers: getApiHeaders(),
       body: JSON.stringify({
         action: 'getSheetData',
         sheetName: language

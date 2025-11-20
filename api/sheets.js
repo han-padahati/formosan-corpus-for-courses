@@ -3,6 +3,7 @@
 // 需要安裝：npm install googleapis
 
 import { google } from 'googleapis'
+import { authMiddleware } from './auth.js'
 
 let authClient = null
 
@@ -32,10 +33,30 @@ function getAuthClient() {
 }
 
 export default async function handler(req, res) {
+  // 身份驗證
+  // 選項說明：
+  // - requireApiKey: false - 如果設定了 API_KEY，則需要驗證；否則不要求
+  // - requireOrigin: true - 要求請求來自允許的來源（透過 ALLOWED_ORIGIN）
+  // - allowDirectAccess: false - 不允許直接訪問（無 Origin/Referer）
+  if (!authMiddleware(req, res, {
+    requireApiKey: false, // 可以改為 true 以強制要求 API Key
+    requireOrigin: true,
+    allowDirectAccess: false
+  })) {
+    return // 已經發送錯誤回應
+  }
+
   // 設定 CORS
-  res.setHeader('Access-Control-Allow-Origin', process.env.ALLOWED_ORIGIN || '*')
+  const allowedOrigins = (process.env.ALLOWED_ORIGIN || '').split(',').filter(Boolean)
+  const origin = req.headers.origin
+  const corsOrigin = allowedOrigins.length > 0 && allowedOrigins.includes(origin)
+    ? origin
+    : (allowedOrigins[0] || '*')
+  
+  res.setHeader('Access-Control-Allow-Origin', corsOrigin)
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization')
+  res.setHeader('Access-Control-Allow-Credentials', 'true')
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end()

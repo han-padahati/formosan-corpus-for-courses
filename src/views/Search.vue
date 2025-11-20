@@ -97,7 +97,6 @@ export default {
     const status = ref(null)
     const playingIndex = ref(-1)
     const audioPlayer = ref(null)
-    const audioExistsCache = ref(new Map()) // 快取音檔存在性檢查結果
 
     // 計算總結果數
     const totalResultsCount = computed(() => {
@@ -202,34 +201,12 @@ export default {
       }
       
       const fileName = `${cleanName(audioName)}_${cleanName(chinese)}_${cleanName(language)}_${cleanName(note)}.wav`
-      return `/audio/${fileName}`
+      return `https://pub-322350dce68943499561efda550ec2ae.r2.dev/${fileName}`
     }
 
-    // 檢查音檔是否存在
-    async function checkAudioExists(item) {
-      const audioPath = getAudioPath(item)
-      
-      // 檢查快取
-      if (audioExistsCache.value.has(audioPath)) {
-        return audioExistsCache.value.get(audioPath)
-      }
-      
-      // 使用 fetch HEAD 請求檢查檔案是否存在
-      try {
-        const response = await fetch(audioPath, { method: 'HEAD' })
-        const exists = response.ok
-        audioExistsCache.value.set(audioPath, exists)
-        return exists
-      } catch (error) {
-        audioExistsCache.value.set(audioPath, false)
-        return false
-      }
-    }
-
-    // 檢查項目是否有音檔（同步版本，使用快取）
+    // 檢查項目是否有音檔（直接檢查「音檔名稱」欄位）
     const hasAudio = (item) => {
-      const audioPath = getAudioPath(item)
-      return audioExistsCache.value.get(audioPath) === true
+      return !!(item['音檔名稱'] && item['音檔名稱'].trim())
     }
 
     // 切換播放/暫停
@@ -337,10 +314,6 @@ export default {
         }
       })
 
-      // 檢查搜尋結果中每個項目的音檔是否存在
-      allResults.forEach(item => {
-        checkAudioExists(item)
-      })
 
       if (searchResults.value.length === 0) {
         status.value = {
@@ -369,9 +342,14 @@ export default {
         const result = await loadCSV()
         if (result.success) {
           const languagesText = result.languages ? `（${result.languages.length} 種語言：${result.languages.join('、')}）` : ''
+          // 計算所有語言的單詞總數（vocabularyList 是 Map，需要加總）
+          let totalVocabCount = 0
+          vocabularyList.value.forEach((vocabArray) => {
+            totalVocabCount += vocabArray.length
+          })
           status.value = {
             type: 'success',
-            message: `成功載入 ${result.count} 筆語料資料${languagesText}，提取 ${vocabularyList.value.length} 個單詞`
+            message: `成功載入 ${result.count} 筆語料資料${languagesText}，提取 ${totalVocabCount} 個單詞`
           }
           setTimeout(() => {
             status.value = null
