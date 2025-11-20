@@ -81,7 +81,7 @@
 </template>
 
 <script>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { csvData, vocabularyMap, vocabularyList, findCorpusByWord, loadCSV } from '../store'
 
@@ -295,12 +295,25 @@ export default {
       }
     }
 
+    // 監聽路由參數變化（當在同一個頁面切換不同單詞時）
+    watch(() => [props.language, props.word], () => {
+      // 當語言或單詞改變時，滾動到頂部並重新載入資料
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      loadWordData()
+    })
+
     onMounted(async () => {
+      // 滾動到頁面最上方
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      
       await loadWordData()
       
       // 為單詞連結添加點擊事件監聽器
       await nextTick()
       document.addEventListener('click', handleVocabLinkClick)
+      
+      // 再次確保滾動到頂部（載入完成後）
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     })
 
     onUnmounted(() => {

@@ -82,14 +82,15 @@
 </template>
 
 <script>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { csvData, vocabularyList, loadCSV } from '../store'
 
 export default {
   name: 'Search',
   setup() {
     const router = useRouter()
+    const route = useRoute()
     const searchQuery = ref('')
     const searchField = ref('族語')
     const searchResults = ref([]) // 現在是 [{ language: '語言名', items: [...] }, ...]
@@ -250,7 +251,7 @@ export default {
       })
     }
 
-    function performSearch() {
+    function performSearch(updateUrl = true) {
       if (!searchQuery.value.trim()) {
         status.value = {
           type: 'error',
@@ -259,6 +260,10 @@ export default {
         setTimeout(() => {
           status.value = null
         }, 3000)
+        // 如果搜尋關鍵字為空，清除 URL 參數
+        if (updateUrl) {
+          router.replace({ query: {} })
+        }
         return
       }
 
@@ -271,6 +276,16 @@ export default {
           status.value = null
         }, 3000)
         return
+      }
+
+      // 更新 URL query 參數
+      if (updateUrl) {
+        router.replace({
+          query: {
+            q: searchQuery.value.trim(),
+            field: searchField.value
+          }
+        })
       }
 
       hasSearched.value = true
@@ -337,6 +352,17 @@ export default {
     }
 
     onMounted(async () => {
+      // 從 URL query 參數恢復搜尋狀態
+      const urlQuery = route.query.q
+      const urlField = route.query.field
+      
+      if (urlQuery) {
+        searchQuery.value = decodeURIComponent(urlQuery)
+      }
+      if (urlField === '族語' || urlField === '中文') {
+        searchField.value = urlField
+      }
+
       if (csvData.value.length === 0) {
         status.value = { type: 'loading', message: '正在載入語料資料...' }
         const result = await loadCSV()
@@ -354,17 +380,55 @@ export default {
           setTimeout(() => {
             status.value = null
           }, 3000)
+          
+          // 如果 URL 中有搜尋參數，自動執行搜尋（不更新 URL，避免重複）
+          if (urlQuery && searchQuery.value.trim()) {
+            performSearch(false)
+          }
         } else {
           status.value = {
             type: 'error',
             message: `載入失敗：${result.error}`
           }
         }
+      } else {
+        // 如果資料已經載入，且 URL 中有搜尋參數，自動執行搜尋
+        if (urlQuery && searchQuery.value.trim()) {
+          performSearch(false)
+        }
       }
       
       // 為單詞連結添加點擊事件監聽器
       await nextTick()
       document.addEventListener('click', handleVocabLinkClick)
+    })
+
+    // 監聽路由變化（支援瀏覽器的前進/後退按鈕）
+    watch(() => route.query, (newQuery, oldQuery) => {
+      // 避免在首次載入時重複執行（onMounted 已處理）
+      if (!oldQuery || !oldQuery.q) {
+        return
+      }
+      
+      const urlQuery = newQuery.q
+      const urlField = newQuery.field
+      
+      // 更新搜尋條件
+      if (urlQuery !== undefined) {
+        searchQuery.value = urlQuery ? decodeURIComponent(urlQuery) : ''
+      }
+      if (urlField === '族語' || urlField === '中文') {
+        searchField.value = urlField
+      }
+      
+      // 如果資料已載入且有搜尋關鍵字，執行搜尋
+      if (csvData.value.length > 0 && urlQuery && searchQuery.value.trim()) {
+        performSearch(false) // 不更新 URL，避免循環
+      } else if (!urlQuery || !searchQuery.value.trim()) {
+        // 如果沒有搜尋關鍵字，清除結果
+        searchResults.value = []
+        hasSearched.value = false
+      }
     })
 
     onUnmounted(() => {
