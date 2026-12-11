@@ -46,6 +46,8 @@ app.use(express.json({ limit: '50mb' })) // 支援大型檔案上傳
 // 導入 API 處理函數
 import sheetsHandler from './api/sheets.js'
 import r2UploadHandler from './api/r2-upload.js'
+import audioUrlHandler from './api/audio-url.js'
+import uploadAuthHandler from './api/upload-auth.js'
 
 // 將 Vercel Serverless Function 格式轉換為 Express 格式
 function adaptHandler(handler) {
@@ -96,6 +98,15 @@ app.options('/api/r2-upload', (req, res) => {
   res.sendStatus(200)
 })
 
+app.post('/api/upload-auth', adaptHandler(uploadAuthHandler))
+app.get('/api/audio-url', adaptHandler(audioUrlHandler))
+app.options('/api/audio-url', (req, res) => {
+  res.header('Access-Control-Allow-Origin', '*')
+  res.header('Access-Control-Allow-Methods', 'GET, OPTIONS')
+  res.header('Access-Control-Allow-Headers', 'Content-Type')
+  res.sendStatus(200)
+})
+
 // 健康檢查
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', message: 'Server is running' })
@@ -108,6 +119,9 @@ app.listen(PORT, () => {
   console.log(`   GET  /api/sheets - 獲取 sheet 資訊`)
   console.log(`   POST /api/sheets - 上傳資料到 Google Sheets`)
   console.log(`   POST /api/r2-upload - 上傳音檔到 Cloudflare R2`)
+  console.log(`   GET  /api/audio-url?name=... - 取得音檔的臨時播放網址`)
+  console.log(`   POST /api/upload-auth - 確認上傳密碼`)
+  if (!process.env.UPLOAD_PASSWORD) console.warn('⚠️  尚未設定 UPLOAD_PASSWORD，上傳功能會被拒絕')
   console.log(`\n⚠️  請確保已設定環境變數（.env.local）`)
 })
 

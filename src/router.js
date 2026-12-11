@@ -17,8 +17,7 @@ const routes = [
   {
     path: '/corpus',
     name: 'Corpus',
-    component: () => import('./views/Placeholder.vue'),
-    props: { title: '收錄語料' }
+    component: () => import('./views/Corpus.vue')
   },
   {
     path: '/writing',

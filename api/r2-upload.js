@@ -3,7 +3,7 @@
 // 需要安裝：npm install @aws-sdk/client-s3
 
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
-import { authMiddleware } from './auth.js'
+import { authMiddleware, checkUploadPassword } from './auth.js'
 
 let s3Client = null
 
@@ -69,7 +69,7 @@ export default async function handler(req, res) {
   
   res.setHeader('Access-Control-Allow-Origin', corsOrigin)
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization, X-Upload-Password')
   res.setHeader('Access-Control-Allow-Credentials', 'true')
 
   if (req.method === 'OPTIONS') {
@@ -80,6 +80,9 @@ export default async function handler(req, res) {
     res.setHeader('Allow', ['POST', 'OPTIONS'])
     return res.status(405).json({ error: 'Method not allowed' })
   }
+
+  // 上傳音檔需要上傳密碼
+  if (!(await checkUploadPassword(req, res))) return
 
   try {
     const { fileName, fileContent } = req.body

@@ -84,6 +84,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { csvData, vocabularyMap, vocabularyList, findCorpusByWord, loadCSV } from '../store'
+import { hasAudio, loadPlayableAudio } from '../audio'
 
 export default {
   name: 'VocabularyDetail',
@@ -103,6 +104,7 @@ export default {
     const wordData = ref(null)
     const playingIndex = ref(-1)
     const audioPlayer = ref(null)
+    let playRequestId = 0
 
     const decodedWord = computed(() => {
       return decodeURIComponent(props.word)
@@ -121,26 +123,6 @@ export default {
       router.push('/')
     }
 
-    // 生成音檔路徑
-    function getAudioPath(item) {
-      const audioName = item['音檔名稱'] || ''
-      const chinese = item['中文'] || ''
-      const language = item['族語'] || ''
-      
-      // 清理檔名中的特殊字元，替換為底線
-      const cleanName = (str) => {
-        return str.replace(/[\/\\:*?"<>|]/g, '_').trim()
-      }
-      
-      const fileName = `${cleanName(audioName)}_${cleanName(chinese)}_${cleanName(language)}_.wav`
-      return `https://pub-322350dce68943499561efda550ec2ae.r2.dev/${fileName}`
-    }
-
-    // 檢查項目是否有音檔（直接檢查「音檔名稱」欄位）
-    const hasAudio = (item) => {
-      return !!(item['音檔名稱'] && item['音檔名稱'].trim())
-    }
-
     // 切換播放/暫停
     function togglePlay(item, index) {
       // 如果正在播放同一個音檔，則暫停
@@ -156,27 +138,23 @@ export default {
         audioPlayer.value = null
       }
 
-      // 播放新的音檔
-      const audioPath = getAudioPath(item)
-      audioPlayer.value = new Audio(audioPath)
-      
-      audioPlayer.value.play().then(() => {
-        playingIndex.value = index
+      // 播放新的音檔（會依序嘗試幾種檔名寫法）
+      const requestId = ++playRequestId
+      loadPlayableAudio(item).then((audio) => {
+        // 使用者已經點了別的音檔，就不要播放這個
+        if (requestId !== playRequestId) return
+        audioPlayer.value = audio
+        audio.addEventListener('ended', () => {
+          playingIndex.value = -1
+          audioPlayer.value = null
+        })
+        return audio.play().then(() => {
+          playingIndex.value = index
+        })
       }).catch(error => {
+        if (requestId !== playRequestId) return
         console.error('播放音檔失敗：', error)
-        alert('無法播放音檔，請確認音檔是否存在')
-        playingIndex.value = -1
-      })
-
-      // 音檔播放結束時重置狀態
-      audioPlayer.value.addEventListener('ended', () => {
-        playingIndex.value = -1
-        audioPlayer.value = null
-      })
-
-      // 音檔播放錯誤時重置狀態
-      audioPlayer.value.addEventListener('error', () => {
-        console.error('音檔載入失敗：', audioPath)
+        alert('無法播放音檔，請確認音檔是否已上傳到 R2。\n' + (error && error.message ? error.message : ''))
         playingIndex.value = -1
         audioPlayer.value = null
       })

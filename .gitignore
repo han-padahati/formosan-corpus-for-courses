@@ -27,3 +27,6 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+
+# Vite 暫存檔
+vite.config.js.timestamp-*

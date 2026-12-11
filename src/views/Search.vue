@@ -26,6 +26,15 @@
         <div class="results-count">
           找到 {{ totalResultsCount }} 筆結果（{{ searchResults.length }} 種語言）
         </div>
+        <button
+          v-if="searchResults.length > 0"
+          type="button"
+          class="download-button"
+          :disabled="isExporting"
+          @click="downloadExcel"
+        >
+          {{ isExporting ? '產生中...' : '下載 Excel' }}
+        </button>
       </div>
 
       <div v-if="searchResults.length > 0" class="results-list">
@@ -61,11 +70,10 @@
               <div class="result-row" v-if="group.items.some(item => item['筆記'])">
                 <div class="result-label">筆記：</div>
                 <div class="result-value">
-                  <template v-for="(item, itemIndex) in group.items" :key="itemIndex">
-                    <div v-if="item['筆記']">
-                      <span v-if="group.items.length > 1" class="audio-label">{{ item['音檔名稱'] }}：</span>{{ item['筆記'] }}
-                    </div>
-                  </template>
+                  <div
+                    v-for="note in [...new Set(group.items.map(item => item['筆記']).filter(Boolean))]"
+                    :key="note"
+                  >{{ note }}</div>
                 </div>
               </div>
             </div>
@@ -85,6 +93,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { csvData, vocabularyList, loadCSV } from '../store'
+import { hasAudio, loadPlayableAudio } from '../audio'
 
 export default {
   name: 'Search',
@@ -98,6 +107,9 @@ export default {
     const status = ref(null)
     const playingIndex = ref(-1)
     const audioPlayer = ref(null)
+    const isExporting = ref(false)
+    const lastSearchQuery = ref('') // 產生下載檔名用
+    let playRequestId = 0
 
     // 計算總結果數
     const totalResultsCount = computed(() => {
@@ -188,28 +200,6 @@ export default {
       return text.replace(regex, '<span class="highlight">$1</span>')
     }
 
-    // 生成音檔路徑
-    function getAudioPath(item) {
-      const audioName = item['音檔名稱'] || ''
-      const chinese = item['中文'] || ''
-      const language = item['族語'] || ''
-      const note = item['筆記'] || ''
-      
-      // 清理檔名中的特殊字元，替換為底線
-      const cleanName = (str) => {
-        return str.replace(/[']/g, '_').trim()
-        // return str
-      }
-      
-      const fileName = `${cleanName(audioName)}_${cleanName(chinese)}_${cleanName(language)}_${cleanName(note)}.wav`
-      return `https://pub-322350dce68943499561efda550ec2ae.r2.dev/${fileName}`
-    }
-
-    // 檢查項目是否有音檔（直接檢查「音檔名稱」欄位）
-    const hasAudio = (item) => {
-      return !!(item['音檔名稱'] && item['音檔名稱'].trim())
-    }
-
     // 切換播放/暫停
     function togglePlay(item, index) {
       // 如果正在播放同一個音檔，則暫停
@@ -225,27 +215,23 @@ export default {
         audioPlayer.value = null
       }
 
-      // 播放新的音檔
-      const audioPath = getAudioPath(item)
-      audioPlayer.value = new Audio(audioPath)
-      
-      audioPlayer.value.play().then(() => {
-        playingIndex.value = index
+      // 播放新的音檔（會依序嘗試幾種檔名寫法）
+      const requestId = ++playRequestId
+      loadPlayableAudio(item).then((audio) => {
+        // 使用者已經點了別的音檔，就不要播放這個
+        if (requestId !== playRequestId) return
+        audioPlayer.value = audio
+        audio.addEventListener('ended', () => {
+          playingIndex.value = -1
+          audioPlayer.value = null
+        })
+        return audio.play().then(() => {
+          playingIndex.value = index
+        })
       }).catch(error => {
+        if (requestId !== playRequestId) return
         console.error('播放音檔失敗：', error)
-        alert('無法播放音檔，請確認音檔是否存在')
-        playingIndex.value = -1
-      })
-
-      // 音檔播放結束時重置狀態
-      audioPlayer.value.addEventListener('ended', () => {
-        playingIndex.value = -1
-        audioPlayer.value = null
-      })
-
-      // 音檔播放錯誤時重置狀態
-      audioPlayer.value.addEventListener('error', () => {
-        console.error('音檔載入失敗：', audioPath)
+        alert('無法播放音檔，請確認音檔是否已上傳到 R2。\n' + (error && error.message ? error.message : ''))
         playingIndex.value = -1
         audioPlayer.value = null
       })
@@ -316,6 +302,7 @@ export default {
       })
 
       // 轉換為陣列格式，每個元素包含語言和族語組
+      lastSearchQuery.value = searchQuery.value.trim()
       searchResults.value = Object.keys(groupedByLanguage).map(language => {
         const languageGroups = groupedByLanguage[language]
         const groups = Object.keys(languageGroups).map(languageText => ({
@@ -441,7 +428,47 @@ export default {
       }
     })
 
+    // 把目前的搜尋結果下載成 Excel（每筆語料一列）
+    async function downloadExcel() {
+      if (isExporting.value || searchResults.value.length === 0) return
+      isExporting.value = true
+      try {
+        const XLSX = await import('xlsx') // 用到時才載入，不拖慢搜尋頁
+        const header = ['語言', '族語', '中文', '筆記']
+        const rows = []
+        searchResults.value.forEach(langGroup => {
+          langGroup.groups.forEach(group => {
+            group.items.forEach(item => {
+              rows.push([
+                langGroup.language,
+                item['族語'] || '',
+                item['中文'] || '',
+                item['筆記'] || ''
+              ])
+            })
+          })
+        })
+
+        const ws = XLSX.utils.aoa_to_sheet([header, ...rows])
+        ws['!cols'] = [{ wch: 10 }, { wch: 40 }, { wch: 40 }, { wch: 30 }]
+        const wb = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(wb, ws, '搜尋結果')
+
+        const d = new Date()
+        const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+        const keyword = (lastSearchQuery.value || '').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 30)
+        XLSX.writeFile(wb, `搜尋結果${keyword ? '_' + keyword : ''}_${date}.xlsx`)
+      } catch (error) {
+        console.error('下載 Excel 失敗：', error)
+        status.value = { type: 'error', message: `下載 Excel 失敗：${error.message}` }
+      } finally {
+        isExporting.value = false
+      }
+    }
+
     return {
+      isExporting,
+      downloadExcel,
       searchQuery,
       searchField,
       searchResults,
@@ -460,3 +487,26 @@ export default {
 }
 </script>
 
+<style scoped>
+.download-button {
+  padding: 8px 18px;
+  background: white;
+  color: #667eea;
+  border: 2px solid #667eea;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.download-button:hover:not(:disabled) {
+  background: #667eea;
+  color: white;
+}
+
+.download-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+</style>

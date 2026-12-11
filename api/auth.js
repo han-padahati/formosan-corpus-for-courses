@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from 'crypto'
+
 // 身份驗證工具函數
 // 提供多種驗證方式的統一介面
 
@@ -128,3 +130,42 @@ export function authMiddleware(req, res, options = {}) {
   return true
 }
 
+
+
+/**
+ * 驗證上傳密碼（寫入 Google Sheets、上傳音檔前呼叫）
+ * - 密碼只存在後端環境變數 UPLOAD_PASSWORD，不會出現在前端程式碼
+ * - 前端以 X-Upload-Password header 傳送（經 encodeURIComponent，支援中文密碼）
+ * - 沒設定 UPLOAD_PASSWORD 時一律拒絕上傳（避免忘了設定就變成誰都能傳）
+ * @returns {Promise<boolean>} 是否通過；false 時已送出錯誤回應
+ */
+export async function checkUploadPassword(req, res) {
+  const expected = process.env.UPLOAD_PASSWORD
+  if (!expected) {
+    res.status(500).json({
+      error: '伺服器尚未設定上傳密碼（UPLOAD_PASSWORD），暫時無法上傳',
+      code: 'UPLOAD_PASSWORD_NOT_SET'
+    })
+    return false
+  }
+
+  let given = req.headers['x-upload-password']
+  if (Array.isArray(given)) given = given[0]
+  try {
+    given = given != null ? decodeURIComponent(given) : ''
+  } catch (_) {
+    given = ''
+  }
+
+  // 比對雜湊值，並用固定時間比較，避免從回應時間推測密碼
+  const hash = (s) => createHash('sha256').update(String(s), 'utf8').digest()
+  const ok = given !== '' && timingSafeEqual(hash(given), hash(expected))
+
+  if (!ok) {
+    // 密碼錯誤時延遲一下，拖慢暴力猜測
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    res.status(401).json({ error: '上傳密碼錯誤', code: 'BAD_UPLOAD_PASSWORD' })
+    return false
+  }
+  return true
+}

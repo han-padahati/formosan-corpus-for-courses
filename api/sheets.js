@@ -3,7 +3,7 @@
 // 需要安裝：npm install googleapis
 
 import { google } from 'googleapis'
-import { authMiddleware } from './auth.js'
+import { authMiddleware, checkUploadPassword } from './auth.js'
 
 let authClient = null
 
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
   
   res.setHeader('Access-Control-Allow-Origin', corsOrigin)
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization, X-Upload-Password')
   res.setHeader('Access-Control-Allow-Credentials', 'true')
 
   if (req.method === 'OPTIONS') {
@@ -172,6 +172,8 @@ export default async function handler(req, res) {
         })
       }
     } else if (action === 'append' || !action) {
+      // 寫入資料需要上傳密碼
+      if (!(await checkUploadPassword(req, res))) return
       // Append 資料到 Google Sheets（使用 OAuth2 Service Account）
       try {
         const { sheetName, values } = req.body

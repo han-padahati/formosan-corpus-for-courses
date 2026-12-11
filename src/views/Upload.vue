@@ -2,7 +2,33 @@
   <div class="container">
     <div class="upload-section">
       <h2>上傳語料資料</h2>
-      
+
+      <!-- 上傳密碼 -->
+      <div v-if="!passwordVerified" class="upload-card password-card">
+        <h3>請輸入上傳密碼</h3>
+        <form @submit.prevent="verifyPassword" class="password-form">
+          <input
+            v-model="passwordInput"
+            type="password"
+            class="password-input"
+            placeholder="上傳密碼"
+            autocomplete="current-password"
+            :disabled="isVerifyingPassword"
+          />
+          <button type="submit" class="upload-button" :disabled="!passwordInput || isVerifyingPassword">
+            <span v-if="isVerifyingPassword">確認中...</span>
+            <span v-else>確認</span>
+          </button>
+        </form>
+        <div v-if="passwordError" class="status error">{{ passwordError }}</div>
+      </div>
+
+      <template v-else>
+      <div class="password-bar">
+        已驗證上傳密碼
+        <button type="button" class="logout-button" @click="logoutPassword" :disabled="isUploading">登出</button>
+      </div>
+
       <!-- 測試區域 -->
       <div class="test-section">
         <h3> 測試功能</h3>
@@ -176,12 +202,19 @@
                 <td>{{ row['筆記'] }}</td>
                 <td>{{ row['時間'] }}</td>
                 <td>
-                  <span v-if="row.hasAudioFile" class="status-badge success">✓ 有音檔</span>
-                  <span v-else class="status-badge error">✗ 缺少音檔</span>
+                  <span v-if="row.hasAudioFile" class="status-badge success" :title="row.matchedFileName">✓ 有音檔</span>
+                  <span v-else class="status-badge error" :title="row.expectedAudioFile || ''">✗ {{ row.problem || '缺少音檔' }}</span>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div v-if="unmatchedAudioFiles.length > 0" class="unmatched-audio">
+          <strong>以下 {{ unmatchedAudioFiles.length }} 個音檔沒有對應到任何一列，不會上傳：</strong>
+          <ul>
+            <li v-for="name in unmatchedAudioFiles" :key="name">{{ name }}</li>
+          </ul>
         </div>
       </div>
 
@@ -209,6 +242,7 @@
       <div v-if="uploadStatus" :class="['status', uploadStatus.type]">
         {{ uploadStatus.message }}
       </div>
+      </template>
     </div>
   </div>
 </template>
@@ -217,6 +251,7 @@
 import { ref, computed, onMounted } from 'vue'
 import * as XLSX from 'xlsx'
 import { languages, loadCSV } from '../store'
+import { generateAudioFileName, localAudioFileNameCandidates } from '../audio'
 
 export default {
   name: 'Upload',
@@ -225,6 +260,74 @@ export default {
     const excelData = ref([])
     const audioFiles = ref([])
     const audioFileMap = ref(new Map()) // 音檔名稱 -> File 物件
+    const unmatchedAudioFiles = ref([]) // 選了但沒有對應到任何一列的音檔
+
+    // ===== 上傳密碼 =====
+    // 密碼只在後端（UPLOAD_PASSWORD）比對；前端暫存在這個分頁的 sessionStorage，關掉分頁就清除
+    const PASSWORD_KEY = 'uploadPassword'
+    const readStoredPassword = () => {
+      try { return sessionStorage.getItem(PASSWORD_KEY) || '' } catch (_) { return '' }
+    }
+    const uploadPassword = ref(readStoredPassword())
+    const passwordVerified = ref(false)
+    const passwordInput = ref('')
+    const passwordError = ref('')
+    const isVerifyingPassword = ref(false)
+
+    // 所有寫入 API（Sheets 附加、R2 上傳）共用的 headers
+    function getUploadHeaders(password = uploadPassword.value) {
+      const headers = { 'Content-Type': 'application/json' }
+      const apiKey = import.meta.env.VITE_API_KEY
+      if (apiKey) headers['X-API-Key'] = apiKey
+      // header 只能放 ASCII，所以先編碼（支援中文密碼）
+      if (password) headers['X-Upload-Password'] = encodeURIComponent(password)
+      return headers
+    }
+
+    async function checkPasswordWithServer(password) {
+      const response = await fetch(`${getApiBaseUrl()}/api/upload-auth`, {
+        method: 'POST',
+        headers: getUploadHeaders(password)
+      })
+      if (response.ok) return { ok: true }
+      const data = await response.json().catch(() => ({}))
+      return { ok: false, message: data.error || `驗證失敗（HTTP ${response.status}）` }
+    }
+
+    async function verifyPassword() {
+      if (!passwordInput.value || isVerifyingPassword.value) return
+      isVerifyingPassword.value = true
+      passwordError.value = ''
+      try {
+        const result = await checkPasswordWithServer(passwordInput.value)
+        if (result.ok) {
+          uploadPassword.value = passwordInput.value
+          try { sessionStorage.setItem(PASSWORD_KEY, passwordInput.value) } catch (_) {}
+          passwordVerified.value = true
+          passwordInput.value = ''
+        } else {
+          passwordError.value = result.message
+        }
+      } catch (error) {
+        passwordError.value = `無法連線到伺服器：${error.message}`
+      } finally {
+        isVerifyingPassword.value = false
+      }
+    }
+
+    function logoutPassword(message = '') {
+      uploadPassword.value = ''
+      passwordVerified.value = false
+      try { sessionStorage.removeItem(PASSWORD_KEY) } catch (_) {}
+      passwordError.value = message
+    }
+
+    // 上傳途中密碼失效（例如後台改了密碼）時，回到輸入密碼畫面
+    function handleAuthFailure(response, error) {
+      if (response.status === 401 && error && error.code === 'BAD_UPLOAD_PASSWORD') {
+        logoutPassword('上傳密碼錯誤或已變更，請重新輸入')
+      }
+    }
     const isUploading = ref(false)
     const uploadStatus = ref(null)
     const excelInput = ref(null)
@@ -247,26 +350,26 @@ export default {
 
     // 載入可用的語言列表
     onMounted(async () => {
+      // 同一分頁先前驗證過的密碼，自動再確認一次
+      if (uploadPassword.value) {
+        checkPasswordWithServer(uploadPassword.value)
+          .then((r) => { if (r.ok) passwordVerified.value = true; else logoutPassword() })
+          .catch(() => {})
+      }
       if (languages.value.length === 0) {
         await loadCSV()
       }
       availableLanguages.value = languages.value
     })
 
-    // 清理檔名（與 Search.vue 中的邏輯一致）
-    const cleanName = (str) => {
-      // 確保輸入是字串類型（Excel 可能解析為數字）
-      const stringValue = str != null ? String(str) : ''
-      return stringValue.replace(/[']/g, '_').trim()
-    }
-
-    // 根據 Excel 資料生成音檔檔名
-    const generateAudioFileName = (row) => {
-      const audioName = cleanName(row['音檔名稱'] || '')
-      const chinese = cleanName(row['中文'] || '')
-      const language = cleanName(row['族語'] || '')
-      const note = cleanName(row['筆記'] || '')
-      return `${audioName}_${chinese}_${language}_${note}.wav`
+    // 統一欄位名稱：Excel 可用「註解」代替「筆記」、「秒數」代替「時間」
+    // 並記下 Excel 裡的列號，方便顯示錯誤
+    function normalizeRow(row) {
+      const out = { ...row, excelRow: (row.__rowNum__ ?? 0) + 1 }
+      const has = (k) => out[k] != null && String(out[k]).trim() !== ''
+      if (!has('筆記') && has('註解')) out['筆記'] = out['註解']
+      if (!has('時間') && has('秒數')) out['時間'] = out['秒數']
+      return out
     }
 
     // 處理 Excel 檔案上傳
@@ -288,12 +391,18 @@ export default {
           const jsonData = XLSX.utils.sheet_to_json(worksheet)
           
           // 驗證並處理資料
-          excelData.value = jsonData.map(row => {
-            const fileName = generateAudioFileName(row)
+          // 族語和中文都空白的列（例如只剩秒數的殘留列）直接略過
+          const isBlank = (r) => !['族語', '中文'].some(k => r[k] != null && String(r[k]).trim() !== '')
+          const skippedRows = jsonData.filter(isBlank).map(r => (r.__rowNum__ ?? 0) + 1)
+
+          excelData.value = jsonData.filter(r => !isBlank(r)).map(raw => {
+            const row = normalizeRow(raw)
             return {
               ...row,
-              expectedAudioFile: fileName,
-              hasAudioFile: audioFileMap.value.has(fileName)
+              expectedAudioFile: generateAudioFileName(row), // 上傳到 R2 的標準檔名
+              matchedFileName: null, // 本機實際對應到的音檔
+              hasAudioFile: false,
+              problem: ''
             }
           })
           
@@ -302,7 +411,8 @@ export default {
           
           uploadStatus.value = {
             type: 'success',
-            message: `成功讀取 ${excelData.value.length} 筆資料`
+            message: `成功讀取 ${excelData.value.length} 筆資料` +
+              (skippedRows.length > 0 ? `（略過族語和中文都空白的第 ${skippedRows.join('、')} 列）` : '')
           }
         } catch (error) {
           console.error('讀取 Excel 失敗：', error)
@@ -327,16 +437,59 @@ export default {
       })
       
       // 驗證 Excel 資料是否都有對應的音檔
-      if (excelData.value.length > 0) {
-        validateAudioFiles()
-      }
+      validateAudioFiles()
     }
 
     // 驗證音檔匹配
+    // 標準檔名：音檔名稱_族語_中文_秒數(四捨五入).wav
+    // 本機檔名的秒數可以差 1 秒（切音時常是無條件捨去），上傳時會改成標準檔名
     function validateAudioFiles() {
+      const claimed = new Map() // 本機檔名 -> Excel 列號
+      const expectedCount = new Map() // 標準檔名 -> 出現次數
       excelData.value.forEach(row => {
-        row.hasAudioFile = audioFileMap.value.has(row.expectedAudioFile)
+        if (row.expectedAudioFile) {
+          expectedCount.set(row.expectedAudioFile, (expectedCount.get(row.expectedAudioFile) || 0) + 1)
+        }
       })
+
+      excelData.value.forEach(row => {
+        row.matchedFileName = null
+        row.hasAudioFile = false
+        row.problem = ''
+
+        if (!row['音檔名稱'] || !String(row['音檔名稱']).trim()) {
+          row.problem = '缺少音檔名稱'
+          return
+        }
+        if (!row.expectedAudioFile) {
+          row.problem = '缺少秒數'
+          return
+        }
+        if (expectedCount.get(row.expectedAudioFile) > 1) {
+          row.problem = 'Excel 中有重複的列（檔名相同）'
+          return
+        }
+        const found = localAudioFileNameCandidates(row).filter(name => audioFileMap.value.has(name))
+        if (found.length === 0) {
+          row.problem = '缺少音檔'
+          return
+        }
+        if (found.length > 1) {
+          row.problem = `有多個音檔符合：${found.join('、')}`
+          return
+        }
+        if (claimed.has(found[0])) {
+          row.problem = `音檔已對應到第 ${claimed.get(found[0])} 列`
+          return
+        }
+        claimed.set(found[0], row.excelRow)
+        row.matchedFileName = found[0]
+        row.hasAudioFile = true
+      })
+
+      unmatchedAudioFiles.value = audioFiles.value
+        .map(f => f.name)
+        .filter(name => !claimed.has(name))
     }
 
     // 計算匹配的音檔數量
@@ -372,14 +525,7 @@ export default {
       
       // 通過後端 API 上傳
       const apiBaseUrl = getApiBaseUrl()
-      // 獲取 API headers（包含可選的 API Key）
-      const apiKey = import.meta.env.VITE_API_KEY
-      const headers = {
-        'Content-Type': 'application/json'
-      }
-      if (apiKey) {
-        headers['X-API-Key'] = apiKey
-      }
+      const headers = getUploadHeaders()
       
       const response = await fetch(`${apiBaseUrl}/api/sheets`, {
         method: 'POST',
@@ -402,6 +548,7 @@ export default {
       
       if (!response.ok) {
         const error = await response.json().catch(() => ({ error: '無法解析錯誤訊息' }))
+        handleAuthFailure(response, error)
         throw new Error(error.error || '上傳到 Google Sheets 失敗')
       }
       
@@ -422,14 +569,7 @@ export default {
         
         // 通過後端 API 上傳
         const apiBaseUrl = getApiBaseUrl()
-        // 獲取 API headers（包含可選的 API Key）
-        const apiKey = import.meta.env.VITE_API_KEY
-        const headers = {
-          'Content-Type': 'application/json'
-        }
-        if (apiKey) {
-          headers['X-API-Key'] = apiKey
-        }
+        const headers = getUploadHeaders()
         
         const response = await fetch(`${apiBaseUrl}/api/r2-upload`, {
           method: 'POST',
@@ -452,6 +592,7 @@ export default {
         
         if (!response.ok) {
           const error = await response.json().catch(() => ({ error: '無法解析錯誤訊息' }))
+          handleAuthFailure(response, error)
           throw new Error(error.error || `上傳音檔 ${fileName} 失敗`)
         }
         
@@ -490,8 +631,8 @@ export default {
         let uploadedCount = 0
         for (const row of excelData.value) {
           if (row.hasAudioFile) {
-            const audioFile = audioFileMap.value.get(row.expectedAudioFile)
-            await uploadToR2(audioFile, row.expectedAudioFile)
+            const audioFile = audioFileMap.value.get(row.matchedFileName)
+            await uploadToR2(audioFile, row.expectedAudioFile) // 以標準檔名存到 R2
             uploadedCount++
             
             uploadStatus.value = {
@@ -529,6 +670,7 @@ export default {
       excelData.value = []
       audioFiles.value = []
       audioFileMap.value.clear()
+      unmatchedAudioFiles.value = []
       uploadStatus.value = null
       selectedLanguage.value = ''
       if (excelInput.value) excelInput.value.value = ''
@@ -553,7 +695,7 @@ export default {
           const worksheet = workbook.Sheets[firstSheetName]
           const jsonData = XLSX.utils.sheet_to_json(worksheet)
           
-          testExcelData.value = jsonData
+          testExcelData.value = jsonData.map(normalizeRow)
           
           testExcelStatus.value = {
             type: 'success',
@@ -594,9 +736,7 @@ export default {
         const apiBaseUrl = getApiBaseUrl()
         const response = await fetch(`${apiBaseUrl}/api/sheets`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: getUploadHeaders(),
           body: JSON.stringify({
             sheetName: testExcelLanguage.value,
             values: values
@@ -615,6 +755,7 @@ export default {
         
         if (!response.ok) {
           const error = await response.json().catch(() => ({ error: '無法解析錯誤訊息' }))
+          handleAuthFailure(response, error)
           throw new Error(error.error || '上傳到 Google Sheets 失敗')
         }
         
@@ -723,6 +864,13 @@ export default {
       selectedLanguage,
       availableLanguages,
       matchedCount,
+      unmatchedAudioFiles,
+      passwordVerified,
+      passwordInput,
+      passwordError,
+      isVerifyingPassword,
+      verifyPassword,
+      logoutPassword,
       canUpload,
       handleExcelUpload,
       handleAudioUpload,
@@ -748,6 +896,59 @@ export default {
 </script>
 
 <style scoped>
+.password-card {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.password-form {
+  display: flex;
+  gap: 10px;
+}
+
+.password-input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font-size: 1em;
+}
+
+.password-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 15px;
+  color: #2e7d32;
+  font-size: 0.9em;
+}
+
+.logout-button {
+  padding: 4px 12px;
+  border: 1px solid #999;
+  border-radius: 4px;
+  background: white;
+  cursor: pointer;
+}
+
+.unmatched-audio {
+  margin-top: 15px;
+  padding: 12px 16px;
+  background: #fff3cd;
+  border: 1px solid #ffc107;
+  border-radius: 6px;
+  color: #856404;
+  font-size: 0.9em;
+}
+
+.unmatched-audio ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
 .upload-section {
   padding: 30px;
   max-width: 1200px;
